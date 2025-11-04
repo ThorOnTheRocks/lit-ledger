@@ -1,0 +1,257 @@
+// LitLedger Database Schema
+// For documentation and visualization at dbdiagram.io
+// This is the FINAL design incorporating all feedback
+
+// ================================
+// USERS & AUTHENTICATION
+// ================================
+
+Table users {
+  id uuid [pk, default: `gen_random_uuid()`]
+  email varchar(255) [unique, not null]
+  username varchar(100) [unique, not null]
+  password_hash varchar(255) [not null, note: 'bcrypt hashed password']
+  first_name varchar(100)
+  last_name varchar(100)
+  date_of_birth date
+  created_at timestamp [default: `now()`, not null]
+  updated_at timestamp [default: `now()`, not null]
+  
+  indexes {
+    email [unique]
+    username [unique]
+  }
+  
+  note: 'Platform users who track books and write reviews'
+}
+
+// ================================
+// BOOK CATALOG (Shared Resources)
+// ================================
+
+Table books {
+  id uuid [pk, default: `gen_random_uuid()`]
+  title varchar(500) [not null]
+  description text
+  genre varchar(100) [note: 'Simple genre field for MVP. Future: many-to-many Genre table']
+  pages integer
+  year integer [note: 'Publication year']
+  isbn varchar(13) [unique, note: 'Should be required in production for deduplication']
+  cover_image_url varchar(500)
+  created_at timestamp [default: `now()`, not null]
+  updated_at timestamp [default: `now()`, not null]
+  
+  indexes {
+    isbn [unique]
+    title
+    (genre, year)
+  }
+  
+  note: 'Book catalog shared across all users. Admin-managed in production.'
+}
+
+Table authors {
+  id uuid [pk, default: `gen_random_uuid()`]
+  first_name varchar(100) [not null]
+  last_name varchar(100) [not null]
+  birthdate date
+  biography text
+  created_at timestamp [default: `now()`, not null]
+  updated_at timestamp [default: `now()`, not null]
+  
+  indexes {
+    (last_name, first_name)
+  }
+  
+  note: 'Book authors. Many-to-many relationship with books.'
+}
+
+// Junction table for Books <-> Authors (many-to-many)
+Table book_authors {
+  id uuid [pk, default: `gen_random_uuid()`]
+  book_id uuid [not null]
+  author_id uuid [not null]
+  author_order integer [default: 1, note: 'For co-authored books (first author, second author, etc.)']
+  
+  indexes {
+    (book_id, author_id) [unique, name: 'unique_book_author']
+    book_id
+    author_id
+  }
+  
+  note: 'Junction table for book-author relationships. Supports multiple authors per book.'
+}
+
+// ================================
+// USER BOOK TRACKING
+// ================================
+
+Table user_books {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  book_id uuid [not null]
+  status varchar(20) [not null, default: 'want_to_read', note: 'Enum: want_to_read, reading, completed, did_not_finish']
+  current_page integer [default: 0, not null]
+  rating integer [note: 'Optional 1-5 rating (separate from detailed review)']
+  started_at timestamp
+  finished_at timestamp
+  created_at timestamp [default: `now()`, not null]
+  updated_at timestamp [default: `now()`, not null]
+  
+  indexes {
+    (user_id, book_id) [unique, name: 'unique_user_book']
+    user_id
+    book_id
+    (user_id, status)
+  }
+  
+  note: 'Tracks individual user relationships with books. Core tracking entity.'
+}
+
+// Check constraints (PostgreSQL)
+// ALTER TABLE user_books ADD CONSTRAINT check_current_page CHECK (current_page >= 0);
+// ALTER TABLE user_books ADD CONSTRAINT check_rating CHECK (rating IS NULL OR (rating >= 1 AND rating <= 5));
+// ALTER TABLE user_books ADD CONSTRAINT check_dates CHECK (finished_at IS NULL OR finished_at >= started_at);
+
+// ================================
+// READING SESSIONS
+// ================================
+
+Table reading_sessions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_book_id uuid [not null]
+  started_at timestamp [not null]
+  ended_at timestamp
+  pages_read integer [note: 'Pages read in this session']
+  notes text [note: 'Optional session notes']
+  
+  indexes {
+    user_book_id
+    (user_book_id, started_at)
+  }
+  
+  note: 'Granular tracking of individual reading sessions for analytics'
+}
+
+// Check constraints
+// ALTER TABLE reading_sessions ADD CONSTRAINT check_session_dates CHECK (ended_at IS NULL OR ended_at >= started_at);
+// ALTER TABLE reading_sessions ADD CONSTRAINT check_pages_read CHECK (pages_read IS NULL OR pages_read >= 0);
+
+// ================================
+// REVIEWS
+// ================================
+
+Table reviews {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null]
+  book_id uuid [not null]
+  title varchar(200) [note: 'Optional review headline']
+  content text [not null]
+  rating integer [not null, note: 'Required 1-5 star rating']
+  created_at timestamp [default: `now()`, not null]
+  updated_at timestamp [default: `now()`, not null]
+  
+  indexes {
+    (user_id, book_id) [unique, name: 'unique_user_book_review']
+    book_id
+    user_id
+    (book_id, created_at)
+  }
+  
+  note: 'Detailed book reviews. One review per user per book.'
+}
+
+// Check constraints
+// ALTER TABLE reviews ADD CONSTRAINT check_review_rating CHECK (rating >= 1 AND rating <= 5);
+
+// ================================
+// FOREIGN KEY RELATIONSHIPS
+// ================================
+
+// Book Authors (many-to-many junction)
+Ref: book_authors.book_id > books.id [delete: cascade]
+Ref: book_authors.author_id > authors.id [delete: cascade]
+
+// User Books (user tracking)
+Ref: user_books.user_id > users.id [delete: cascade]
+Ref: user_books.book_id > books.id [delete: cascade]
+
+// Reading Sessions
+Ref: reading_sessions.user_book_id > user_books.id [delete: cascade]
+
+// Reviews
+Ref: reviews.user_id > users.id [delete: cascade]
+Ref: reviews.book_id > books.id [delete: cascade]
+
+// ================================
+// RELATIONSHIPS SUMMARY
+// ================================
+
+// One-to-Many (1:N):
+// - users → user_books (one user tracks many books)
+// - users → reviews (one user writes many reviews)
+// - books → user_books (one book tracked by many users)
+// - books → reviews (one book has many reviews)
+// - user_books → reading_sessions (one tracking record has many sessions)
+
+// Many-to-Many (M:N):
+// - books ↔ authors (via book_authors junction table)
+
+// ================================
+// NOTES ON DESIGN DECISIONS
+// ================================
+
+// 1. USER_BOOKS AS HYBRID ENTITY
+//    - Not just a junction table - contains tracking data
+//    - Separates book catalog from user-specific tracking
+//    - Allows multiple users to track same book independently
+
+// 2. RATING IN TWO PLACES
+//    - user_books.rating: Quick rating without full review
+//    - reviews.rating: Required with detailed review
+//    - Supports different user behaviors (quick raters vs. reviewers)
+
+// 3. SINGLE GENRE FIELD
+//    - Simple varchar for MVP
+//    - Future: Migrate to Genre entity with many-to-many
+//    - Trade-off: Simplicity now vs. flexibility later
+
+// 4. CASCADE DELETES
+//    - User deleted → All their tracking data removed (privacy)
+//    - Book deleted → All tracking/reviews removed (rare, admin action)
+//    - Maintains referential integrity
+
+// 5. ISBN AS UNIQUE KEY
+//    - Prevents duplicate books in catalog
+//    - Nullable for books without ISBN (pre-1970, self-published)
+//    - Production: Should require ISBN OR alternative unique ID
+
+// 6. READING_SESSIONS OPTIONAL
+//    - Not required for basic tracking
+//    - Enables advanced analytics (reading speed, patterns)
+//    - Low friction for casual users
+
+// ================================
+// FUTURE ENHANCEMENTS (Not in Week 1)
+// ================================
+
+// SOCIAL FEATURES:
+// - user_followers (follower_id, following_id)
+// - book_lists (custom user shelves)
+// - review_likes, review_comments
+// - activities (feed of user actions)
+
+// DISCOVERY:
+// - genres (many-to-many with books)
+// - tags (flexible categorization)
+// - book_recommendations
+
+// GAMIFICATION:
+// - reading_challenges (yearly goals)
+// - achievements, badges
+// - reading_streaks
+
+// MODERATION:
+// - reported_content
+// - blocked_users
+// - review_moderation_status
