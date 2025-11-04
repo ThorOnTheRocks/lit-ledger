@@ -730,7 +730,7 @@ The TypeORM-based design provides strong typing, migration support, and clean en
 - [PostgreSQL Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html)
 - [Database Normalization](https://en.wikipedia.org/wiki/Database_normalization)
 - [JWT Best Practices](https://datatracker.ietf.org/doc/html/rfc8725)
-- [Database-Schema-Lit-Ledger]('/docs/database-schema.dbml)
+- [Database-Schema-Lit-Ledger](https://dbdocs.io/gianluca.galota/LitLedger)
 
 ---
 
